@@ -1,0 +1,12 @@
+{
+  "Records": [
+    {
+      "eventSource": "aws:s3",
+      "eventName": "ObjectCreated:Put",
+      "s3": {
+        "bucket": { "name": "YOUR-BUCKET-NAME" },
+        "object": { "key": "incoming/sample_nmap.txt" }
+      }
+    }
+  ]
+}

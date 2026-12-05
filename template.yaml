@@ -1,0 +1,104 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: S3 -> Lambda pipeline that parses Nmap output into JSON, JSONL and DynamoDB
+
+Parameters:
+  BucketName:
+    Type: String
+    Description: Globally unique S3 bucket name (lowercase), e.g. scanpipe-yourname-12345
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{2,62}$'
+
+Resources:
+  ScanBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref BucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireFailedAfter30Days
+            Status: Enabled
+            Prefix: failed/
+            ExpirationInDays: 30
+
+  ScanTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: scan_id
+          AttributeType: S
+        - AttributeName: ip
+          AttributeType: S
+      KeySchema:
+        - AttributeName: scan_id
+          KeyType: HASH
+        - AttributeName: ip
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  ProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handler.lambda_handler
+      Runtime: python3.12
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ScanTable
+          MAX_BYTES: '5242880'
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt DeadLetterQueue.Arn
+      Policies:
+        # Least privilege. Uses the BucketName parameter (not !Ref ScanBucket) in the
+        # ARNs to avoid a circular dependency with the S3 notification below.
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub 'arn:aws:s3:::${BucketName}/incoming/*'
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource:
+                - !Sub 'arn:aws:s3:::${BucketName}/processed/*'
+                - !Sub 'arn:aws:s3:::${BucketName}/failed/*'
+        - DynamoDBWritePolicy:
+            TableName: !Ref ScanTable
+      Events:
+        NewScan:
+          Type: S3
+          Properties:
+            Bucket: !Ref ScanBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: incoming/
+
+Outputs:
+  BucketName:
+    Value: !Ref ScanBucket
+  TableName:
+    Value: !Ref ScanTable
+  FunctionName:
+    Value: !Ref ProcessorFunction
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue

@@ -1,0 +1,4 @@
+pytest>=7
+boto3
+moto[s3,dynamodb]>=5
+cfn-lint
