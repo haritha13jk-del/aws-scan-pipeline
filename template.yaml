@@ -56,7 +56,7 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: handler.lambda_handler
-      Runtime: python3.12
+      Runtime: python3.14
       Timeout: 30
       MemorySize: 256
       Environment:
